@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <title>Pallet Goal Tracker</title>
+
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
+
   <style>
     body {
       font-family: Arial, sans-serif;
@@ -45,6 +48,11 @@
 
 <br><br>
 
+<label>Goal Rate (pallets / hour / driver):</label>
+<input type="number" id="goalRate" value="25" />
+
+<br><br>
+
 <label>Number of Drivers:</label>
 <input type="number" id="numDrivers" min="1" />
 <button onclick="generateDrivers()">Set Drivers</button>
@@ -70,7 +78,7 @@
 <p id="summary"></p>
 
 <script>
-const GOAL_RATE = 25;
+Chart.register(ChartDataLabels);
 
 const quarters = {
   Q1: ["17:30", "19:30"],
@@ -86,9 +94,7 @@ function hoursBetween(start, end) {
   let startDate = new Date(2000, 0, 1, sh, sm);
   let endDate = new Date(2000, 0, 1, eh, em);
 
-  if (endDate < startDate) {
-    endDate.setDate(endDate.getDate() + 1);
-  }
+  if (endDate < startDate) endDate.setDate(endDate.getDate() + 1);
 
   return (endDate - startDate) / (1000 * 60 * 60);
 }
@@ -114,34 +120,56 @@ let chart;
 
 function calculate() {
   const quarter = document.getElementById("quarter").value;
+  const goalRate = Number(document.getElementById("goalRate").value);
+
   const [start, end] = quarters[quarter];
   const hoursWorked = hoursBetween(start, end);
 
   const names = document.querySelectorAll(".name");
   const palletsInputs = document.querySelectorAll(".pallets");
 
+  const totalGoal = hoursWorked * goalRate * names.length;
+
   let labels = [];
   let sizes = [];
   let totalActual = 0;
+  let remainingGoal = totalGoal;
 
   for (let i = 0; i < names.length; i++) {
     const pallets = Number(palletsInputs[i].value || 0);
     totalActual += pallets;
-    labels.push(`${names[i].value}\nPallets: ${pallets}`);
-    sizes.push(pallets);
+
+    // Each driver can only fill up to the remaining goal
+    const contributionToGoal = Math.min(pallets, remainingGoal);
+    remainingGoal -= contributionToGoal;
+
+    if (contributionToGoal > 0) {
+      labels.push(names[i].value || `Driver ${i + 1}`);
+      sizes.push(contributionToGoal);
+    }
   }
 
-  const totalGoal = hoursWorked * GOAL_RATE * names.length;
-  const remaining = Math.max(totalGoal - totalActual, 0);
-
-  if (remaining > 0) {
+  // Add remaining goal slice if goal not met
+  if (remainingGoal > 0) {
     labels.push("Remaining Goal");
-    sizes.push(remaining);
+    sizes.push(remainingGoal);
   }
 
-  let status = "UNDERMINED";
-  if (totalActual > totalGoal) status = "EXCEEDED";
-  else if (totalActual === totalGoal) status = "ACHIEVED";
+  const percentAchieved = Math.min((totalActual / totalGoal) * 100, 100);
+
+  let statusText = "";
+  let deltaText = "";
+
+  if (totalActual < totalGoal) {
+    statusText = "NOT COMPLETED";
+    deltaText = `${(100 - percentAchieved).toFixed(1)}% left`;
+  } else if (totalActual === totalGoal) {
+    statusText = "ACHIEVED";
+    deltaText = "0% left";
+  } else {
+    statusText = "EXCEEDED";
+    deltaText = `${((totalActual - totalGoal) / totalGoal * 100).toFixed(1)}% over`;
+  }
 
   if (chart) chart.destroy();
 
@@ -152,6 +180,21 @@ function calculate() {
       datasets: [{
         data: sizes
       }]
+    },
+    options: {
+      plugins: {
+        datalabels: {
+          formatter: (value) => `${value.toFixed(0)}`,
+          color: "#fff",
+          font: {
+            weight: "bold",
+            size: 14
+          }
+        },
+        legend: {
+          position: "bottom"
+        }
+      }
     }
   });
 
@@ -159,7 +202,8 @@ function calculate() {
 Quarter: ${quarter}
 Goal Pallets: ${totalGoal.toFixed(0)}
 Total Pallets Completed: ${totalActual}
-Goal Status: ${status}
+Goal Progress: ${percentAchieved.toFixed(1)}%
+Goal Status: ${statusText} (${deltaText})
 
 Barriers:
 ${document.getElementById("barriers").value}
@@ -168,6 +212,7 @@ Bridge Notes:
 ${document.getElementById("bridgeNotes").value}
 `;
 }
+
 </script>
 
 </body>
